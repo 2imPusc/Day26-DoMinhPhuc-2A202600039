@@ -15,6 +15,7 @@ surface could later sit on top of a different database backend.
 """
 
 import sqlite3
+from contextlib import closing
 
 # Allowed filter operators -> how they appear in SQL.
 SUPPORTED_OPERATORS = {
@@ -67,7 +68,7 @@ class SQLiteAdapter:
     # -- schema inspection ---------------------------------------------------
     def list_tables(self) -> list[str]:
         """Return the user tables in the database (excludes sqlite internals)."""
-        with self.connect() as conn:
+        with closing(self.connect()) as conn:
             rows = conn.execute(
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
@@ -78,7 +79,7 @@ class SQLiteAdapter:
     def get_table_schema(self, table: str) -> list[dict]:
         """Return column definitions for one table via PRAGMA table_info."""
         self._validate_table(table)
-        with self.connect() as conn:
+        with closing(self.connect()) as conn:
             rows = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
         return [
             {
@@ -183,7 +184,7 @@ class SQLiteAdapter:
         sql = f'SELECT {select_cols} FROM "{table}"{where_sql}{order_sql} LIMIT ? OFFSET ?'
         params = [*params, limit, offset]
 
-        with self.connect() as conn:
+        with closing(self.connect()) as conn:
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
 
         return {
@@ -209,7 +210,7 @@ class SQLiteAdapter:
         col_sql = ", ".join(f'"{c}"' for c in cols)
         sql = f'INSERT INTO "{table}" ({col_sql}) VALUES ({placeholders})'
 
-        with self.connect() as conn:
+        with closing(self.connect()) as conn:
             cursor = conn.execute(sql, [values[c] for c in cols])
             conn.commit()
             new_id = cursor.lastrowid
@@ -262,7 +263,7 @@ class SQLiteAdapter:
         where_sql, params = self._build_where(table, filters)
         sql = f'SELECT {", ".join(select_parts)} FROM "{table}"{where_sql}{group_sql}'
 
-        with self.connect() as conn:
+        with closing(self.connect()) as conn:
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
 
         return {
