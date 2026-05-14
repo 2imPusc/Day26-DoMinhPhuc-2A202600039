@@ -24,8 +24,7 @@ Day26-DoMinhPhuc-2A202600039/
 ├── .mcp.json            # Cấu hình client (Claude Code / format chuẩn template)
 ├── requirements.txt
 ├── pytest.ini
-├── README.md
-└── screenshots/         # Ảnh chụp test MCP Inspector
+└── README.md
 ```
 
 Tách bạch 2 lớp: **`db.py`** lo database + an toàn SQL; **`mcp_server.py`** lo protocol
@@ -122,16 +121,18 @@ gắn vào client thật.
 npx -y @modelcontextprotocol/inspector .venv/Scripts/python.exe implementation/mcp_server.py
 ```
 
-Các bước test và ảnh lưu trong `screenshots/`:
+Các bước test trong Inspector UI:
 
-| Ảnh | Nội dung |
-|-----|----------|
-| `01-tools-list.png` | 3 tools + resource + resource template hiển thị, schema đúng |
-| `02-search-call.png` | `search` table=students, filter cohort=A1 |
-| `03-insert-call.png` | `insert` table=courses, values hợp lệ → trả inserted payload |
-| `04-aggregate-call.png` | `aggregate` table=students, metric=avg, column=score, group_by=cohort |
-| `05-error-case.png` | `search` table=ghost → structured error `unknown_table` |
-| `06-resource-schema.png` | Đọc `schema://database` và `schema://table/students` |
+| Bước | Nội dung |
+|------|----------|
+| 1 | Connect — xác nhận 3 tools + resource + resource template hiển thị, schema đúng |
+| 2 | `search` table=students, filter cohort=A1 |
+| 3 | `insert` table=courses, values hợp lệ → trả inserted payload |
+| 4 | `aggregate` table=students, metric=avg, column=score, group_by=cohort |
+| 5 | `search` table=ghost → structured error `unknown_table` |
+| 6 | Đọc `schema://database` và `schema://table/students` |
+
+Cùng các bước này được tự động hóa trong `implementation/verify_server.py` (xem mục 5).
 
 ---
 
@@ -174,7 +175,7 @@ gemini mcp list   # -> sqlite-lab : Connected
 **Demo:** prompt thử multi-tool — *"Dùng server sqlite-lab: tìm các sinh viên cohort A1,
 thêm một course tên 'Compilers' 4 tín chỉ, rồi tính điểm trung bình theo cohort."*
 
-**Demo video (~2 phút):** [cập nhật link sau khi quay]
+> Demo video (~2 phút) thực hiện trực tiếp trên lớp.
 
 ---
 
@@ -211,5 +212,5 @@ event stream của MCP. Nếu `SQLITE_LAB_TOKEN` không set, endpoint chạy kh�
 | MCP Resources | 15 | `schema://database` + `schema://table/{table_name}` template |
 | Safety & Error Handling | 15 | Validate table/column/operator/metric, parameterized SQL |
 | Verification | 10 | `verify_server.py` + `pytest` (20 tests) |
-| Client Integration & Demo | 10 | `.mcp.json` + hướng dẫn 3 client + screenshots + video |
+| Client Integration & Demo | 10 | `.mcp.json` + hướng dẫn 3 client + README setup/test; demo video làm trên lớp |
 | Bonus | +10 | HTTP transport + bearer-token auth |
