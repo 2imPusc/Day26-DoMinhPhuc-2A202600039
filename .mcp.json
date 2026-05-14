@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "sqlite-lab": {
+      "type": "stdio",
+      "command": "D:\\VinUni\\track3\\Day26-DoMinhPhuc-2A202600039\\.venv\\Scripts\\python.exe",
+      "args": [
+        "D:\\VinUni\\track3\\Day26-DoMinhPhuc-2A202600039\\implementation\\mcp_server.py"
+      ],
+      "env": {}
+    }
+  }
+}

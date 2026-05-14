@@ -4,3 +4,5 @@ __pycache__/
 *.py[cod]
 *.db
 .env
+.pytest_cache/
+.npm-cache/

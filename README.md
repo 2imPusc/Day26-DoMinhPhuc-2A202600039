@@ -1,71 +1,78 @@
-# Lab 26 — `sales-db` MCP Server
+# Lab 26 — `sqlite-lab` MCP Server
 
-MCP server tùy chỉnh xây bằng **FastMCP** (Python SDK), expose một database bán hàng (SQLite)
-qua **3 tools** và **1 resource**. Bài lab thuộc AICB-P2T3 · Ngày 26 · Chuẩn hóa Tool Integration.
+MCP server xây bằng **FastMCP** + **SQLite**, expose một database trường học nhỏ
+(`students` / `courses` / `enrollments`) qua **3 tools** và **2 schema resources**.
+Bài lab thuộc AICB-P2T3 · Ngày 26 · Chuẩn hóa Tool Integration.
 
 - **Sinh viên:** Đỗ Minh Phúc — 2A202600039
-- **Transport:** `stdio` (mặc định) + `SSE/HTTP` có bearer-token auth (phần bonus)
-- **Database:** SQLite (`sales.db`), domain dữ liệu bán hàng
+- **Framework:** FastMCP 3.x (`from fastmcp import FastMCP`)
+- **Transport:** `stdio` (mặc định) + `HTTP` có bearer-token auth (phần bonus)
 
 ---
 
-## 1. Kiến trúc
+## 1. Kiến trúc & cấu trúc thư mục
 
 ```
-Claude Desktop / MCP Inspector  (Host + Client)
-            │  JSON-RPC qua stdio
-            ▼
-       server.py  (FastMCP "sales-db")
-            │
-            ▼
-        db.py  ──►  sales.db (SQLite)
+Day26-DoMinhPhuc-2A202600039/
+├── implementation/
+│   ├── db.py            # SQLiteAdapter — lớp truy cập DB, validate, parameterized SQL
+│   ├── init_db.py       # SCHEMA_SQL + SEED_SQL + create_database()
+│   ├── mcp_server.py    # FastMCP server: 3 tools + 2 resources, stdio + --http
+│   ├── verify_server.py # Script verify end-to-end, in PASS/FAIL, exit code
+│   └── tests/
+│       └── test_server.py   # pytest: adapter + validation + MCP tool path
+├── .mcp.json            # Cấu hình client (Claude Code / format chuẩn template)
+├── requirements.txt
+├── pytest.ini
+├── README.md
+└── screenshots/         # Ảnh chụp test MCP Inspector
 ```
 
-| File | Vai trò |
-|------|---------|
-| `server.py` | MCP server — đăng ký 3 tools + 1 resource, validate input, trả structured error |
-| `db.py` | Lớp truy cập SQLite — `search_sales`, `insert_sale`, `aggregate_sales`, `get_schema_ddl` |
-| `seed_data.py` | Tạo `sales.db` và nạp 18 dòng dữ liệu mẫu |
-| `requirements.txt` | Dependencies: `mcp`, `uvicorn` |
-| `claude_desktop_config.json` | Config mẫu để gắn server vào Claude Desktop |
+Tách bạch 2 lớp: **`db.py`** lo database + an toàn SQL; **`mcp_server.py`** lo protocol
+MCP và chuyển lỗi thành payload `{error, code}` có cấu trúc.
 
 ---
 
-## 2. Bảng Tools & Resource
+## 2. Data model
+
+| Bảng | Cột |
+|------|-----|
+| `students` | `id`, `name`, `cohort`, `score` |
+| `courses` | `id`, `title`, `credits` |
+| `enrollments` | `id`, `student_id` → students, `course_id` → courses, `grade` |
+
+Seed sẵn 6 students, 4 courses, 12 enrollments — đủ để demo search / insert / aggregate.
+
+---
+
+## 3. Tools & Resources
 
 ### Tools
 
-| Tool | Tham số | Mô tả | Trả về |
-|------|---------|-------|--------|
-| `search_sales` | `region?`, `quarter?`, `product?` (đều optional, không phân biệt hoa thường) | Tra cứu / lọc các bản ghi bán hàng. Bỏ trống hết → trả tối đa 50 dòng. | `{count, rows[]}` hoặc `{error, code}` |
-| `insert_sale` | `region`, `quarter`, `product`, `revenue` (≥0), `units_sold` (≥0) | Thêm một bản ghi bán hàng mới. | `{status, id}` hoặc `{error, code}` |
-| `aggregate_sales` | `group_by` ∈ {region, quarter, product}, `metric` ∈ {sum, avg, count} | Tổng hợp doanh thu/số lượng theo cột. | `{group_by, metric, results[]}` hoặc `{error, code}` |
+| Tool | Tham số | Mô tả |
+|------|---------|-------|
+| `search` | `table`, `filters?`, `columns?`, `limit=20`, `offset=0`, `order_by?`, `descending=false` | SELECT an toàn: lọc, chọn cột, sắp xếp, phân trang. `filters` = list `{column, op, value}`, op ∈ `= != < <= > >= like`. |
+| `insert` | `table`, `values` (dict) | INSERT parameterized, trả về **toàn bộ dòng vừa thêm** (gồm `id`). Reject `values` rỗng. |
+| `aggregate` | `table`, `metric`, `column?`, `filters?`, `group_by?` | `metric` ∈ `count / avg / sum / min / max`. Mọi metric trừ `count` cần `column`. Hỗ trợ `group_by`. |
 
-### Resource
+### Resources
 
-| URI | Mô tả |
-|-----|-------|
-| `sales://schema` | Trả về DDL của bảng `sales` để client/LLM nắm cấu trúc dữ liệu (dynamic context). |
+| URI | Loại | Mô tả |
+|-----|------|-------|
+| `schema://database` | Resource | Snapshot toàn bộ schema — mọi bảng và cột |
+| `schema://table/{table_name}` | Resource template | Schema một bảng cụ thể (tham số `{table_name}` động) |
 
-### Schema bảng `sales`
+**Xử lý lỗi:** tools **không bao giờ `raise`**. Input sai → trả dict
+`{"error": "...", "code": "..."}`. Các code: `unknown_table`, `unknown_column`,
+`unsupported_operator`, `unsupported_metric`, `missing_column`, `empty_insert`,
+`bad_limit`, `bad_offset`, `bad_filter`, `internal_error`.
 
-```sql
-CREATE TABLE IF NOT EXISTS sales (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    region      TEXT    NOT NULL,   -- North, South, East, West
-    quarter     TEXT    NOT NULL,   -- Q1, Q2, Q3, Q4
-    product     TEXT    NOT NULL,   -- tên sản phẩm
-    revenue     REAL    NOT NULL,   -- doanh thu USD, >= 0
-    units_sold  INTEGER NOT NULL    -- số lượng bán, >= 0
-);
-```
-
-**Xử lý lỗi:** Tools không bao giờ `raise` exception. Khi input sai, tool trả về dict
-`{"error": "...", "code": "..."}` để client có thông báo rõ ràng và tự retry/fallback.
+**An toàn SQL:** tên bảng/cột được validate với schema thật trước khi ghép vào SQL;
+mọi giá trị người dùng đều bind dạng parameter, không nối chuỗi.
 
 ---
 
-## 3. Cài đặt & chạy
+## 4. Cài đặt & chạy
 
 Yêu cầu: **Python 3.10+**, **Node.js** (cho MCP Inspector).
 
@@ -78,92 +85,131 @@ python -m venv .venv
 # 2. Cài dependencies
 pip install -r requirements.txt
 
-# 3. Tạo database + nạp dữ liệu mẫu
-python seed_data.py
-# -> Seeded 18 rows into .../sales.db
+# 3. Tạo database + seed dữ liệu
+python implementation/init_db.py
+# -> Created database ... Row counts: {'students': 6, 'courses': 4, 'enrollments': 12}
 
 # 4. Chạy MCP server (stdio)
-python server.py
+python implementation/mcp_server.py
 ```
 
 ---
 
-## 4. Test với MCP Inspector
-
-MCP Inspector cho phép test tool **không cần LLM** — verify schema, output, error handling
-trước khi tích hợp Claude Desktop.
+## 5. Verify & test
 
 ```bash
-npx @modelcontextprotocol/inspector python server.py
+# Verification end-to-end (tự rebuild DB, in PASS/FAIL, exit 0 nếu pass hết)
+python implementation/verify_server.py
+# -> RESULT: 19 passed, 0 failed
+
+# Unit + integration tests
+python -m pytest -q
+# -> 20 passed
 ```
 
-Inspector mở giao diện web. Các bước test và ảnh chụp lưu trong `screenshots/`:
-
-| Ảnh | Nội dung test |
-|-----|---------------|
-| `01-tools-list.png` | Danh sách 3 tools + 1 resource, schema hiển thị đúng |
-| `02-search-call.png` | `search_sales` với filter `region=North, quarter=Q3` |
-| `03-insert-call.png` | `insert_sale` với input hợp lệ → trả `id` mới |
-| `04-aggregate-call.png` | `aggregate_sales` với `group_by=region, metric=sum` |
-| `05-error-case.png` | `aggregate_sales` với `group_by=bad_col` → structured error |
-| `06-resource-schema.png` | Đọc resource `sales://schema` |
+`verify_server.py` kiểm tra: tool discovery, resource discovery, valid calls
+(search/insert/aggregate đủ 5 metric + group_by), invalid calls trả structured error,
+và đọc được cả 2 resources.
 
 ---
 
-## 5. Tích hợp Claude Desktop
+## 6. Test với MCP Inspector
 
-1. Copy nội dung `claude_desktop_config.json` (trong repo) vào file config thật của Claude Desktop:
-   - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
-   - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
-2. Sửa lại đường dẫn tuyệt đối tới `python.exe` của venv và `server.py` cho khớp máy.
-3. Restart Claude Desktop. Kiểm tra icon MCP xuất hiện và 3 tools được nạp.
-4. Test E2E multi-tool routing, ví dụ prompt:
+MCP Inspector test tool **không cần LLM** — verify schema, output, error trước khi
+gắn vào client thật.
 
-   > "Tìm doanh số region North quý Q3, sau đó thêm một bản ghi bán hàng mới cho
-   > West Q4 sản phẩm Widget C doanh thu 5000 100 units, rồi tính tổng doanh thu theo region."
+```bash
+npx -y @modelcontextprotocol/inspector .venv/Scripts/python.exe implementation/mcp_server.py
+```
 
-   Claude sẽ tự route: `search_sales` → `insert_sale` → `aggregate_sales`.
+Các bước test và ảnh lưu trong `screenshots/`:
 
-**Demo video:** [link video ~2 phút — cập nhật sau khi quay]
+| Ảnh | Nội dung |
+|-----|----------|
+| `01-tools-list.png` | 3 tools + resource + resource template hiển thị, schema đúng |
+| `02-search-call.png` | `search` table=students, filter cohort=A1 |
+| `03-insert-call.png` | `insert` table=courses, values hợp lệ → trả inserted payload |
+| `04-aggregate-call.png` | `aggregate` table=students, metric=avg, column=score, group_by=cohort |
+| `05-error-case.png` | `search` table=ghost → structured error `unknown_table` |
+| `06-resource-schema.png` | Đọc `schema://database` và `schema://table/students` |
 
 ---
 
-## 6. Bonus — SSE/HTTP transport + bearer-token auth
+## 7. Tích hợp MCP Client
 
-`stdio` (local) không cần auth. Khi chạy remote qua HTTP, server yêu cầu header
+### Claude Code
+
+File `.mcp.json` trong repo đã cấu hình sẵn server `sqlite-lab`. Sửa lại đường dẫn tuyệt đối
+cho khớp máy, rồi Claude Code tự nạp khi mở thư mục này. Tham chiếu resource bằng
+`@sqlite-lab:schema://database`.
+
+```json
+{
+  "mcpServers": {
+    "sqlite-lab": {
+      "type": "stdio",
+      "command": "<đường dẫn tuyệt đối .venv/Scripts/python.exe>",
+      "args": ["<đường dẫn tuyệt đối implementation/mcp_server.py>"],
+      "env": {}
+    }
+  }
+}
+```
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.sqlite_lab]
+command = "<abs path python>"
+args = ["<abs path implementation/mcp_server.py>"]
+```
+
+### Gemini CLI
+
+```bash
+gemini mcp add sqlite-lab <abs path python> <abs path implementation/mcp_server.py> --description "SQLite lab FastMCP server" --timeout 10000
+gemini mcp list   # -> sqlite-lab : Connected
+```
+
+**Demo:** prompt thử multi-tool — *"Dùng server sqlite-lab: tìm các sinh viên cohort A1,
+thêm một course tên 'Compilers' 4 tín chỉ, rồi tính điểm trung bình theo cohort."*
+
+**Demo video (~2 phút):** [cập nhật link sau khi quay]
+
+---
+
+## 8. Bonus — HTTP transport + bearer-token auth
+
+`stdio` (local) không cần auth. Khi chạy HTTP remote, server yêu cầu header
 `Authorization: Bearer <token>`.
 
 ```bash
-# Đặt token rồi chạy ở chế độ SSE
-set SALES_DB_TOKEN=secret123        # Windows
-python server.py --sse
-# -> SSE server on http://127.0.0.1:8000 (bearer-token auth ON)
+set SQLITE_LAB_TOKEN=secret123        # Windows
+python implementation/mcp_server.py --http
+# -> HTTP server on http://127.0.0.1:8000 (bearer-token auth ON)
 ```
 
 Kiểm tra:
 
 ```bash
-curl -i http://127.0.0.1:8000/sse                                  # 401 Unauthorized
-curl -i -H "Authorization: Bearer secret123" http://127.0.0.1:8000/sse   # 200 OK
+curl -i http://127.0.0.1:8000/mcp/                                   # 401 Unauthorized
+curl -i -H "Authorization: Bearer secret123" http://127.0.0.1:8000/mcp/   # qua được auth
 ```
 
-Auth được cài bằng **pure-ASGI middleware** (`BearerAuthMiddleware` trong `server.py`) —
-không dùng `BaseHTTPMiddleware` của Starlette vì nó buffer response body và sẽ làm hỏng
-luồng SSE stream. Nếu `SALES_DB_TOKEN` không được set, endpoint chạy không auth (chỉ dùng cho dev).
+Auth cài bằng **pure-ASGI middleware** (`BearerAuthMiddleware` trong `mcp_server.py`) —
+không dùng `BaseHTTPMiddleware` của Starlette vì nó buffer response body, làm hỏng luồng
+event stream của MCP. Nếu `SQLITE_LAB_TOKEN` không set, endpoint chạy không auth (chỉ dev).
 
 ---
 
-## 7. Cấu trúc thư mục
+## 9. Đối chiếu Rubric
 
-```
-Day26-DoMinhPhuc-2A202600039/
-├── server.py                  # MCP server (FastMCP)
-├── db.py                      # SQLite data layer
-├── seed_data.py               # Tạo + seed sales.db
-├── requirements.txt
-├── claude_desktop_config.json # Config mẫu
-├── .gitignore
-├── README.md
-├── screenshots/               # Ảnh test Inspector
-└── Day26-Track3-MCP-tool-integration.pdf
-```
+| Hạng mục | Điểm | Đáp ứng |
+|----------|------|---------|
+| Server Foundation | 20 | `implementation/` sạch, tách `db.py`/`mcp_server.py`, `init_db.py` reproducible |
+| Required Tools | 30 | `search` (filter+order+paging), `insert` (trả payload), `aggregate` (5 metric) |
+| MCP Resources | 15 | `schema://database` + `schema://table/{table_name}` template |
+| Safety & Error Handling | 15 | Validate table/column/operator/metric, parameterized SQL |
+| Verification | 10 | `verify_server.py` + `pytest` (20 tests) |
+| Client Integration & Demo | 10 | `.mcp.json` + hướng dẫn 3 client + screenshots + video |
+| Bonus | +10 | HTTP transport + bearer-token auth |
