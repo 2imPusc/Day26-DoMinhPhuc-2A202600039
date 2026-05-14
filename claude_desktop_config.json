@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "sales-db": {
+      "command": "D:\\VinUni\\track3\\Day26-DoMinhPhuc-2A202600039\\.venv\\Scripts\\python.exe",
+      "args": [
+        "D:\\VinUni\\track3\\Day26-DoMinhPhuc-2A202600039\\server.py"
+      ]
+    }
+  }
+}
